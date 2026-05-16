@@ -7,9 +7,15 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
 import java.util.Optional;
+import com.iset.gestion_projet.entity.Equipe;
 
 public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmail(String email);
     List<User> findByStatut(StatutCompte statut);
-    List<User> findByRole(Role role); // ✅ nouveau
+    List<User> findByRole(Role role);
+
+    // ✅ Ajout : pour l'assignation automatique IA → employeurs d'une équipe
+    List<User> findByEquipeNom(String nomEquipe);
+    List<User> findByEquipe(Equipe equipe);
+
 }

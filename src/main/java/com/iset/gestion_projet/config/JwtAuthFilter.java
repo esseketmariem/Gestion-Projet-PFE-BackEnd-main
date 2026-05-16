@@ -5,7 +5,6 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -39,30 +38,44 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
         final String authHeader = request.getHeader("Authorization");
 
+        System.out.println("=== JWT FILTER ===");
+        System.out.println("URL: " + request.getRequestURI());
+        System.out.println("Auth Header: " + authHeader);
+
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            System.out.println("❌ Pas de token Bearer");
             filterChain.doFilter(request, response);
             return;
         }
 
         final String token = authHeader.substring(7);
+        boolean valid = jwtService.isTokenValid(token);
+        System.out.println("✅ Token valid: " + valid);
 
-        if (!jwtService.isTokenValid(token)) {
+        if (!valid) {
+            System.out.println("❌ Token invalide");
             filterChain.doFilter(request, response);
             return;
         }
 
         final String email = jwtService.extractEmail(token);
+        System.out.println("📧 Email extrait: " + email);
 
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
                 UserDetails userDetails = userDetailsService.loadUserByUsername(email);
+                System.out.println("👤 User trouvé: " + userDetails.getUsername());
+                System.out.println("🔐 Authorities: " + userDetails.getAuthorities());
+
                 UsernamePasswordAuthenticationToken authToken =
                         new UsernamePasswordAuthenticationToken(
                                 userDetails, null, userDetails.getAuthorities());
                 authToken.setDetails(
                         new WebAuthenticationDetailsSource().buildDetails(request));
                 SecurityContextHolder.getContext().setAuthentication(authToken);
-            } catch (Exception ignored) {
+                System.out.println("✅ Authentification réussie pour: " + email);
+            } catch (Exception e) {
+                System.out.println("❌ Erreur chargement user: " + e.getMessage());
             }
         }
 

@@ -1,14 +1,15 @@
 package com.iset.gestion_projet.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDate;
+import java.util.List;
 
 @Entity
-@Getter
-@Setter
-@NoArgsConstructor
-@AllArgsConstructor
+@Table(name = "sous_tickets")
+@Getter @Setter
+@NoArgsConstructor @AllArgsConstructor
 @Builder
 public class SousTicket {
 
@@ -17,11 +18,11 @@ public class SousTicket {
     private Long id;
 
     private String titre;
+
+    @Column(columnDefinition = "TEXT")
     private String description;
 
-    // Champs IA
     private String systemeImpacte;
-    private String equipeResponsable;
     private String generePar;
     private LocalDate dateCreation;
 
@@ -29,11 +30,22 @@ public class SousTicket {
     private Priorite priorite;
 
     @Enumerated(EnumType.STRING)
-    private Statut statut;
+    @Builder.Default
+    private Statut statut = Statut.A_faire;
 
     @ManyToOne
     @JoinColumn(name = "ticket_id")
+    @JsonIgnore
     private Ticket ticket;
+
+    // ── Lien direct par FK — plus de String ──
+    @ManyToOne
+    @JoinColumn(name = "equipe_id", nullable = true)
+    private Equipe equipe;
+
+    @OneToMany(mappedBy = "sousTicket", cascade = CascadeType.ALL,
+            orphanRemoval = true, fetch = FetchType.EAGER)
+    private List<Tache> taches;
 
     @PrePersist
     public void prePersist() {

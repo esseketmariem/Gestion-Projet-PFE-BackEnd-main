@@ -1,5 +1,6 @@
 package com.iset.gestion_projet.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDate;
@@ -17,7 +18,10 @@ public class Ticket {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(columnDefinition = "TEXT")  // ← FIX
     private String titre;
+
+    @Column(columnDefinition = "TEXT")  // ← FIX
     private String description;
 
     @Enumerated(EnumType.STRING)
@@ -32,24 +36,25 @@ public class Ticket {
 
     private Long mantisIssueId;
 
-    // ✅ Champs IA
     @Column(columnDefinition = "TEXT")
     private String aiSummary;
 
     @Column(columnDefinition = "TEXT")
     private String causeRacine;
 
-    @ElementCollection
+    @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "ticket_systemes", joinColumns = @JoinColumn(name = "ticket_id"))
     @Column(name = "systeme")
     private List<String> systemesDetectes;
 
+    @Builder.Default
     private boolean analyseIAEffectuee = false;
 
+    @JsonIgnore
     @OneToMany(mappedBy = "ticket", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Commentaire> commentaires;
 
-    @OneToMany(mappedBy = "ticket", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "ticket", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     private List<SousTicket> sousTickets;
 
     @PrePersist

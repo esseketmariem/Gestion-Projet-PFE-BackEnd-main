@@ -1,5 +1,6 @@
 package com.iset.gestion_projet.config;
 
+import com.iset.gestion_projet.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -7,9 +8,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.cors.CorsConfiguration;
@@ -24,6 +25,7 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
+    private final UserRepository userRepository;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -32,7 +34,8 @@ public class SecurityConfig {
 
     @Bean
     public UserDetailsService userDetailsService() {
-        return new InMemoryUserDetailsManager();
+        return email -> userRepository.findByEmail(email)
+                .orElseThrow(() -> new UsernameNotFoundException("User not found: " + email));
     }
 
     @Bean
@@ -44,34 +47,42 @@ public class SecurityConfig {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
                 .authorizeHttpRequests(auth -> auth
-                        // Routes publiques
+
+                        // ── Public endpoints ──────────────────────────────
                         .requestMatchers(
                                 "/api/users/login",
-                                "/api/users/register",
-                                "/api/v1/analyze",        // ← ADD THIS
-                                "/health"                  // ← ADD THIS too
+                                "/api/users/demande",
+                                "/api/users/demandes/**",
+                                "/api/v1/analyze",
+                                "/health",
+                                "/error",
+                                "/api/users/hash"
                         ).permitAll()
-                        // Tickets — tout le monde authentifié
-                        .requestMatchers("/api/tickets/**").permitAll()
-                        .requestMatchers("/api/sous-tickets/**").permitAll()
-                        // Admin seulement
-                        .requestMatchers("/api/users/*/accepter").permitAll()
-                        .requestMatchers("/api/users/*/refuser").permitAll()
-                        .requestMatchers("/api/users/demandes/**").permitAll()
-                        .requestMatchers("/api/taches/**").permitAll()
-                        // Reste authentifié
-                        .requestMatchers("/api/users/**").authenticated()
+
+                        // ── ADMIN only ────────────────────────────────────
+                        .requestMatchers("/api/users", "/api/users/**").hasRole("ADMIN")
+                        .requestMatchers("/api/equipes", "/api/equipes/**").hasRole("ADMIN")
+                        .requestMatchers("/api/membres", "/api/membres/**").hasRole("ADMIN")
+
+                        // ── Authenticated (any role) ───────────────────────
+                        .requestMatchers("/api/taches/**").authenticated()
+                        .requestMatchers("/api/tickets/**").authenticated()
+                        .requestMatchers("/api/sous-tickets/**").authenticated()
+                        .requestMatchers("/api/commentaires/**").authenticated()
+                        .requestMatchers("/api/profile/**").authenticated()
+
+                        // ── Everything else requires authentication ────────
                         .anyRequest().authenticated()
                 )
-                .addFilterBefore(jwtAuthFilter,
-                        UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+
         return http.build();
     }
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of("http://localhost:4200"));
+        config.setAllowedOriginPatterns(List.of("http://localhost:*"));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);

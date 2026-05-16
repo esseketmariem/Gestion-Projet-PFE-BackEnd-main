@@ -2,6 +2,7 @@ package com.iset.gestion_projet.service;
 
 import com.iset.gestion_projet.DTOS.AIAnalyzeResponse;
 import com.iset.gestion_projet.DTOS.SousTicketResponse;
+import com.iset.gestion_projet.DTOS.TacheResponse;
 import com.iset.gestion_projet.DTOS.TicketRequest;
 import com.iset.gestion_projet.DTOS.TicketResponse;
 import com.iset.gestion_projet.entity.Statut;
@@ -33,9 +34,7 @@ public class TicketService {
                 .dateSouhaite(request.getDateSouhaite())
                 .dateCreation(LocalDate.now())
                 .build();
-
-        Ticket saved = ticketRepository.save(ticket);
-        return mapToResponse(saved, null);
+        return mapToResponse(ticketRepository.save(ticket), null);
     }
 
     public List<TicketResponse> getAllTickets() {
@@ -46,8 +45,7 @@ public class TicketService {
     }
 
     public TicketResponse getById(Long id) {
-        Ticket ticket = findTicket(id);
-        return mapToResponse(ticket, null);
+        return mapToResponse(findTicket(id), null);
     }
 
     public TicketResponse updateTicket(Long id, TicketRequest request) {
@@ -93,7 +91,6 @@ public class TicketService {
         return mapToResponse(ticketRepository.save(t), null);
     }
 
-    // ✅ Analyse IA + sauvegarde en base
     public TicketResponse analyserTicket(Long id) {
         Ticket ticket = findTicket(id);
         AIAnalyzeResponse aiResponse = aiService.analyserEtCreerSousTickets(ticket);
@@ -123,13 +120,34 @@ public class TicketService {
                         .priorite(st.getPriorite())
                         .statut(st.getStatut())
                         .systemeImpacte(st.getSystemeImpacte())
-                        .equipeResponsable(st.getEquipeResponsable())
+                        .equipeNom(st.getEquipe() != null ? st.getEquipe().getNom() : null)
                         .generePar(st.getGenerePar())
                         .dateCreation(st.getDateCreation())
+                        .taches(st.getTaches() == null ? Collections.emptyList() :
+                                st.getTaches().stream()
+                                        .map(t -> TacheResponse.builder()
+                                                .id(t.getId())
+                                                .titre(t.getTitre())
+                                                .description(t.getDescription())
+                                                .statut(t.getStatut())
+                                                .priorite(t.getPriorite())
+                                                .dateCreation(t.getDateCreation())
+                                                .dateLimite(t.getDateLimite())
+                                                .sousTicketId(st.getId())
+                                                .sousTicketTitre(st.getTitre())
+                                                .ticketId(st.getTicket().getId())
+                                                // ── FIXED: assigneA (Membre) first, fallback to assignee (User) ──
+                                                .assigneeId(t.getAssigneA() != null ? t.getAssigneA().getId()
+                                                        : t.getAssignee() != null ? t.getAssignee().getId() : null)
+                                                .assigneeNom(t.getAssigneA() != null ? t.getAssigneA().getNom()
+                                                        : t.getAssignee() != null ? t.getAssignee().getNom() : null)
+                                                .assigneePrenom(t.getAssigneA() != null ? t.getAssigneA().getPrenom()
+                                                        : t.getAssignee() != null ? t.getAssignee().getPrenom() : null)
+                                                .build())
+                                        .collect(Collectors.<TacheResponse>toList()))
                         .build())
-                .collect(Collectors.toList());
+                .collect(Collectors.<SousTicketResponse>toList());
 
-        // Priorité : données IA depuis la réponse, sinon depuis l'entité en base
         String summary = aiResponse != null ? aiResponse.getSummary() : ticket.getAiSummary();
         List<String> systemes = aiResponse != null ? aiResponse.getSystemsDetected() : ticket.getSystemesDetectes();
         String cause = aiResponse != null ? aiResponse.getRootCause() : ticket.getCauseRacine();

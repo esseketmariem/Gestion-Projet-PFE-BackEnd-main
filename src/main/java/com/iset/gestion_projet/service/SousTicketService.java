@@ -88,8 +88,7 @@ public class SousTicketService {
                 .priorite(st.getPriorite())
                 .statut(st.getStatut())
                 .systemeImpacte(st.getSystemeImpacte())
-                .equipeResponsable(st.getEquipeResponsable())
-                .generePar(st.getGenerePar())
+                .equipeNom(st.getEquipe() != null ? st.getEquipe().getNom() : null)                .generePar(st.getGenerePar())
                 .dateCreation(st.getDateCreation())
                 .build();
     }

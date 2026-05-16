@@ -1,141 +1,174 @@
 package com.iset.gestion_projet.service;
 
-import com.iset.gestion_projet.DTOS.TacheRequest;
 import com.iset.gestion_projet.DTOS.TacheResponse;
 import com.iset.gestion_projet.entity.*;
 import com.iset.gestion_projet.repository.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class TacheService {
 
     private final TacheRepository tacheRepository;
     private final SousTicketRepository sousTicketRepository;
     private final UserRepository userRepository;
+    private final TicketRepository ticketRepository;
+    private final AIService aiService;
 
-    public TacheResponse createTache(TacheRequest request) {
-        SousTicket sousTicket = sousTicketRepository.findById(request.getSousTicketId())
-                .orElseThrow(() -> new RuntimeException("SousTicket non trouvé"));
-
-        User assignee = null;
-        if (request.getAssigneeId() != null) {
-            assignee = userRepository.findById(request.getAssigneeId())
-                    .orElseThrow(() -> new RuntimeException("User non trouvé"));
-        }
-
-        Tache tache = Tache.builder()
-                .titre(request.getTitre())
-                .description(request.getDescription())
-                .priorite(request.getPriorite() != null ? request.getPriorite() : Priorite.Moyenne)
-                .dateLimite(request.getDateLimite())
-                .sousTicket(sousTicket)
-                .assignee(assignee)
-                .build();
-
-        return mapToResponse(tacheRepository.save(tache));
-    }
-
-    public TacheResponse assignerTache(Long id, Long userId) {
-        Tache tache = tacheRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Tache non trouvée"));
-        User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User non trouvé"));
-        tache.setAssignee(user);
-        return mapToResponse(tacheRepository.save(tache));
-    }
-
-    // ✅ Change statut tâche + met à jour le sous-ticket automatiquement
-    public TacheResponse changerStatut(Long id, Statut statut) {
-        Tache tache = tacheRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Tache non trouvée"));
-        tache.setStatut(statut);
-        tacheRepository.save(tache);
-
-        // ✅ Vérifie si toutes les tâches du sous-ticket sont Fait
-        mettreAJourSousTicket(tache.getSousTicket().getId());
-
-        return mapToResponse(tache);
-    }
-
-    // ✅ Met à jour automatiquement le statut du sous-ticket
-    private void mettreAJourSousTicket(Long sousTicketId) {
-        List<Tache> taches = tacheRepository.findBySousTicketId(sousTicketId);
-        if (taches.isEmpty()) return;
-
-        boolean toutesTerminees = taches.stream()
-                .allMatch(t -> t.getStatut() == Statut.Fait);
-
-        boolean enCours = taches.stream()
-                .anyMatch(t -> t.getStatut() == Statut.En_cours
-                        || t.getStatut() == Statut.Fait);
-
+    public List<TacheResponse> genererTachesIA(Long sousTicketId) {
         SousTicket sousTicket = sousTicketRepository.findById(sousTicketId)
-                .orElseThrow(() -> new RuntimeException("SousTicket non trouvé"));
+                .orElseThrow(() -> new RuntimeException("SousTicket introuvable : " + sousTicketId));
 
-        if (toutesTerminees) {
-            sousTicket.setStatut(Statut.Fait);
-        } else if (enCours) {
-            sousTicket.setStatut(Statut.En_cours);
-        } else {
-            sousTicket.setStatut(Statut.A_faire);
+        List<Tache> taches = aiService.genererTachesPourSousTicket(sousTicket);
+        List<Tache> saved = tacheRepository.saveAll(taches);
+        log.info("✅ {} tâches créées et assignées pour SousTicket #{}", saved.size(), sousTicketId);
+
+        return saved.stream().map(this::toResponse).collect(Collectors.toList());
+    }
+
+    public TacheResponse prendreEnCharge(Long tacheId, Long employeId) {
+        Tache tache = tacheRepository.findById(tacheId)
+                .orElseThrow(() -> new RuntimeException("Tâche introuvable : " + tacheId));
+        User employe = userRepository.findById(employeId)
+                .orElseThrow(() -> new RuntimeException("Employé introuvable : " + employeId));
+
+        tache.setAssignee(employe);
+        tache.setStatut(Statut.En_cours);
+        tacheRepository.save(tache);
+        log.info("👤 Tâche #{} prise en charge par {} {}", tacheId, employe.getNom(), employe.getPrenom());
+
+        return toResponse(tache);
+    }
+
+    // ── FIXED: checks assigneA (Membre) by email match with User, fallback to assignee ──
+    public TacheResponse terminerTache(Long tacheId, Long employeId) {
+        Tache tache = tacheRepository.findById(tacheId)
+                .orElseThrow(() -> new RuntimeException("Tâche introuvable : " + tacheId));
+        User employe = userRepository.findById(employeId)
+                .orElseThrow(() -> new RuntimeException("Employé introuvable : " + employeId));
+
+        // Check if user is assigned via Membre (AI assignment) or User (manual)
+        boolean assignedViaMembre = tache.getAssigneA() != null &&
+                tache.getAssigneA().getEmail().equals(employe.getEmail());
+        boolean assignedViaUser = tache.getAssignee() != null &&
+                tache.getAssignee().getId().equals(employeId);
+
+        if (!assignedViaMembre && !assignedViaUser) {
+            throw new RuntimeException("Cette tâche n'est pas assignée à l'employé #" + employeId);
         }
 
-        sousTicketRepository.save(sousTicket);
+        if (tache.getStatut() == Statut.Fait) {
+            throw new RuntimeException("La tâche #" + tacheId + " est déjà terminée");
+        }
+
+        tache.setStatut(Statut.Fait);
+        tacheRepository.save(tache);
+        log.info("✅ Tâche #{} terminée par employé #{}", tacheId, employeId);
+
+        return toResponse(tache);
+    }
+
+    // ── FIXED: finds taches by both assignee (User) and assigneA (Membre) via email ──
+    public List<TacheResponse> getMesTaches(Long employeId) {
+        return tacheRepository.findAllTachesForUser(employeId)
+                .stream().map(this::toResponse).collect(Collectors.toList());
     }
 
     public List<TacheResponse> getBySousTicket(Long sousTicketId) {
         return tacheRepository.findBySousTicketId(sousTicketId)
-                .stream().map(this::mapToResponse).collect(Collectors.toList());
+                .stream().map(this::toResponse).collect(Collectors.toList());
     }
 
-    public List<TacheResponse> getByAssignee(Long userId) {
-        return tacheRepository.findByAssigneeId(userId)
-                .stream().map(this::mapToResponse).collect(Collectors.toList());
+    public String envoyerProblemeIA(Long tacheId, String probleme) {
+        Tache tache = tacheRepository.findById(tacheId)
+                .orElseThrow(() -> new RuntimeException("Tâche introuvable : " + tacheId));
+
+        String prompt = String.format(
+                "Un employé est bloqué sur une tâche. Propose une solution concrète en français.\n\n" +
+                        "Tâche : %s\n" +
+                        "Description : %s\n" +
+                        "Problème signalé : %s\n\n" +
+                        "Solution :",
+                tache.getTitre(),
+                tache.getDescription(),
+                probleme
+        );
+
+        String solution = aiService.analyze(prompt);
+        log.info("🤖 Solution IA pour tâche #{}: {}", tacheId, solution);
+        return solution;
     }
 
-    public Map<String, Object> calculerProgression(Long sousTicketId) {
-        List<Tache> taches = tacheRepository.findBySousTicketId(sousTicketId);
+    public Map<String, Object> calculerProgressionTicket(Long ticketId) {
+        ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new RuntimeException("Ticket introuvable : " + ticketId));
 
-        if (taches.isEmpty()) {
-            return Map.of("sousTicketId", sousTicketId, "total", 0,
-                    "termines", 0, "pourcentage", 0.0, "statuts", Map.of());
+        List<SousTicket> sousTickets = sousTicketRepository.findByTicketId(ticketId);
+
+        long totalTaches = 0;
+        long tachesFaites = 0;
+
+        for (SousTicket st : sousTickets) {
+            List<Tache> taches = tacheRepository.findBySousTicketId(st.getId());
+            totalTaches += taches.size();
+            tachesFaites += taches.stream()
+                    .filter(t -> t.getStatut() == Statut.Fait)
+                    .count();
         }
 
-        long total = taches.size();
-        long termines = taches.stream()
-                .filter(t -> t.getStatut() == Statut.Fait)
-                .count();
+        double progression = totalTaches == 0 ? 0.0
+                : Math.round((tachesFaites * 100.0 / totalTaches) * 10.0) / 10.0;
 
-        double pourcentage = Math.round((termines * 100.0 / total) * 10.0) / 10.0;
+        boolean ferme = progression == 100.0;
+        if (ferme) {
+            ticketRepository.findById(ticketId).ifPresent(ticket -> {
+                ticket.setStatut(Statut.Fait);
+                ticketRepository.save(ticket);
+                log.info("🎉 Ticket #{} automatiquement fermé à 100%", ticketId);
+            });
+        }
 
-        Map<String, Long> parStatut = taches.stream()
-                .collect(Collectors.groupingBy(
-                        t -> t.getStatut().name(), Collectors.counting()));
-
-        return Map.of("sousTicketId", sousTicketId, "total", total,
-                "termines", termines, "pourcentage", pourcentage, "statuts", parStatut);
+        return Map.of(
+                "ticketId",       ticketId,
+                "totalTaches",    totalTaches,
+                "tachesFaites",   tachesFaites,
+                "progression",    progression,
+                "progressionPct", progression + "%",
+                "ferme",          ferme
+        );
     }
 
-    private TacheResponse mapToResponse(Tache t) {
-        return TacheResponse.builder()
-                .id(t.getId())
-                .titre(t.getTitre())
-                .description(t.getDescription())
-                .statut(t.getStatut())
-                .priorite(t.getPriorite())
-                .dateCreation(t.getDateCreation())
-                .dateLimite(t.getDateLimite())
-                .sousTicketId(t.getSousTicket().getId())
-                .sousTicketTitre(t.getSousTicket().getTitre())
-                .assigneeId(t.getAssignee() != null ? t.getAssignee().getId() : null)
-                .assigneeNom(t.getAssignee() != null ? t.getAssignee().getNom() : null)
-                .assigneePrenom(t.getAssignee() != null ? t.getAssignee().getPrenom() : null)
-                .build();
+    // ── reads assigneA (Membre) first, falls back to assignee (User) ──
+    private TacheResponse toResponse(Tache t) {
+        TacheResponse r = new TacheResponse();
+        r.setId(t.getId());
+        r.setTitre(t.getTitre());
+        r.setDescription(t.getDescription());
+        r.setStatut(t.getStatut());
+        r.setPriorite(t.getPriorite());
+        r.setDateCreation(t.getDateCreation());
+        r.setDateLimite(t.getDateLimite());
+        r.setSousTicketId(t.getSousTicket() != null ? t.getSousTicket().getId() : null);
+        r.setSousTicketTitre(t.getSousTicket() != null ? t.getSousTicket().getTitre() : null);
+        r.setTicketId(t.getSousTicket() != null && t.getSousTicket().getTicket() != null
+                ? t.getSousTicket().getTicket().getId() : null);
+
+        if (t.getAssigneA() != null) {
+            r.setAssigneeId(t.getAssigneA().getId());
+            r.setAssigneeNom(t.getAssigneA().getNom());
+            r.setAssigneePrenom(t.getAssigneA().getPrenom());
+        } else if (t.getAssignee() != null) {
+            r.setAssigneeId(t.getAssignee().getId());
+            r.setAssigneeNom(t.getAssignee().getNom());
+            r.setAssigneePrenom(t.getAssignee().getPrenom());
+        }
+
+        return r;
     }
 }
